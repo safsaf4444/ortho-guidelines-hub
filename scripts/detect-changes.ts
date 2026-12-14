@@ -191,6 +191,38 @@ async function openIssue(row: GuidelineRow, url: string, oldHash: string | null,
 
 // ---- main ----------------------------------------------------------------
 
+function isNiceUrl(url: string): boolean {
+  const host = hostnameOf(url);
+  return host === 'nice.org.uk' || Boolean(host?.endsWith('.nice.org.uk'));
+}
+
+function isNiceGuideline(row: GuidelineRow): boolean {
+  return /\bNICE\b/i.test(row.source) || (row.versions ?? []).some(({ url }) => Boolean(url && isNiceUrl(url)));
+}
+
+async function loadGuidelines(
+  read = () => supabase
+    .from('guidelines')
+    .select('id, topic, source, versions, content_hashes')
+    .abortSignal(AbortSignal.timeout(FETCH_TIMEOUT_MS)),
+  wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
+): Promise<GuidelineRow[]> {
+  const retryDelaysMs = [5_000, 15_000];
+  for (const delayMs of [...retryDelaysMs, 0]) {
+    const { data, error, status } = await read();
+    if (!error) return data ?? [];
+
+    const retryable = status === 0 || status === 429 || (status >= 500 && status <= 599);
+    const hint = status === 526 ? ' The gateway could not validate the Supabase origin certificate.' : '';
+    const summary = `Failed to read Supabase guidelines (HTTP ${status || 'unavailable'}).${hint}`;
+    if (!retryable || delayMs === 0) throw new Error(summary);
+
+    console.warn(`${summary} Retrying in ${delayMs / 1000}s.`);
+    await wait(delayMs);
+  }
+  throw new Error('Supabase guideline read exhausted its retry attempts.');
+}
+
 async function main() {
   if (DRY_RUN) {
     console.log(
@@ -198,14 +230,6 @@ async function main() {
         'Sources are fetched and compared as normal. No GitHub label, no GitHub\n' +
         'issue, no Supabase update and no blocked-sources.json write will occur.\n'
     );
-  }
-
-  // Creates the "pending-guideline-update" label via POST /labels when absent,
-  // so it is a GitHub write and is skipped in dry-run.
-  if (DRY_RUN) {
-    console.log('[dry-run] label check/creation SKIPPED.');
-  } else {
-    await ensureLabelExists();
   }
 
   // Matches what scripts/blocked-sources.json actually holds. The type was
@@ -226,26 +250,31 @@ async function main() {
 
   const failStreaks = loadJson<Record<string, number>>(FAIL_STREAK_PATH, {});
 
-  const { data: rows, error } = await supabase
-    .from('guidelines')
-    .select('id, topic, source, versions, content_hashes');
+  const rows = await loadGuidelines();
 
-  if (error) {
-    console.error('Failed to read guidelines table:', error);
-    process.exit(1);
+  // Creates the "pending-guideline-update" label via POST /labels when absent,
+  // so it is a GitHub write and is skipped in dry-run.
+  if (DRY_RUN) {
+    console.log('[dry-run] label check/creation SKIPPED.');
+  } else {
+    await ensureLabelExists();
   }
+
+  const orderedRows = [...rows].sort((a, b) => Number(isNiceGuideline(b)) - Number(isNiceGuideline(a)));
+  console.log(`Prioritising ${orderedRows.filter(isNiceGuideline).length} NICE-linked rows out of ${orderedRows.length}.`);
 
   let checked = 0;
   let changed = 0;
   let skippedBlocked = 0;
   let newlyBlocked = 0;
 
-  for (const row of (rows as GuidelineRow[]) ?? []) {
+  for (const row of orderedRows) {
     // ADJUST THIS if your `versions` JSONB shape uses different key names --
     // this assumes an array of { label, url, date } as written by upsert-verified.ts.
     const urls = (row.versions ?? [])
       .map((v) => v.url)
-      .filter((u): u is string => Boolean(u));
+      .filter((u): u is string => Boolean(u))
+      .sort((a, b) => Number(isNiceUrl(b)) - Number(isNiceUrl(a)));
 
     if (urls.length === 0) continue;
 
