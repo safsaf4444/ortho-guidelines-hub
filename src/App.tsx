@@ -36,6 +36,9 @@ const REVIEW_QUEUE_VIEW = '__review-queue__';
 const CATALOGUE_VIEW = '__catalogue__';
 const ABOUT_VIEW = '__about__';
 
+const GUIDELINE_FILTER_SELECT_CLASS =
+  "mt-1 block min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-700";
+
 // Build-time kill switch for every write control (Add / Edit / Delete / Merge /
 // link-verification / changelog "Add note").
 //
@@ -331,7 +334,9 @@ export default function App() {
   }, []);
   const [currentSection, setCurrentSection] = useState(initialSectionFromHash);
   const [searchQuery, setSearchQuery] = useState('');
-  const [linkStatusFilter, setLinkStatusFilter] = useState('All');
+  const [specialtyFilter, setSpecialtyFilter] = useState('');
+  const [publisherFilter, setPublisherFilter] = useState('');
+  const [recordFilter, setRecordFilter] = useState('all');
   // This toggle only changes how cards are grouped/labelled in the main panel —
   // same underlying data, no schema change, just a different lens on it.
   const [groupBy, setGroupBy] = useState<'section' | 'provider'>('section');
@@ -391,36 +396,42 @@ export default function App() {
     [guidelines, dismissedPairs]
   );
 
-  const filteredData = guidelines.filter(g => {
-    if (currentSection !== 'All' && g.section !== currentSection) return false;
-    if (linkStatusFilter !== 'All' && (g.linkVerificationStatus ?? 'unchecked') !== linkStatusFilter) return false;
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      if (
-        !g.topic.toLowerCase().includes(q) &&
-        !g.summary.toLowerCase().includes(q) &&
-        !g.source.toLowerCase().includes(q)
-      ) return false;
-    }
-    return true;
-  });
+  const specialties = useMemo(
+    () => sortSections([...new Set(guidelines.flatMap(g => [g.section, ...(g.crossListedIn ?? [])]))]),
+    [guidelines]
+  );
+  const publishers = useMemo(
+    () => [...new Set(guidelines.map(g => canonicalProvider(g.source)))].sort((a, b) => a.localeCompare(b)),
+    [guidelines]
+  );
 
-  // Phase 4 item E — "Clear filters" is shown only when something is actually
-  // narrowing the list: free-text search, the link-check filter, or a
-  // section chosen from the sidebar.
-  const hasActiveFilters =
-    searchQuery.trim() !== '' || linkStatusFilter !== 'All' || currentSection !== 'All';
+  const query = searchQuery.trim().toLowerCase();
+  const filteredData = guidelines.filter(g => {
+    if (specialtyFilter && g.section !== specialtyFilter && !g.crossListedIn?.includes(specialtyFilter)) return false;
+    if (publisherFilter && canonicalProvider(g.source) !== publisherFilter) return false;
+    if (recordFilter === 'links' || recordFilter === 'held') {
+      const hasSource = g.versions.some(v => /^https?:\/\//i.test(v.url.trim()));
+      const held = !hasSource || g.guidanceStatus === 'needs-review' ||
+        g.guidanceStatus === 'link-unavailable' || g.guidanceStatus === 'no-source-identified';
+      if (recordFilter === 'held' ? !held : held) return false;
+    } else if (recordFilter !== 'all' && (g.linkVerificationStatus ?? 'unchecked') !== recordFilter) {
+      return false;
+    }
+    return !query || [g.topic, g.summary, g.source, g.id, ...g.versions.flatMap(v => [v.label, v.url])]
+      .some(value => value.toLowerCase().includes(query));
+  });
 
   const clearFilters = () => {
     setSearchQuery('');
-    setLinkStatusFilter('All');
-    setCurrentSection('All');
+    setSpecialtyFilter('');
+    setPublisherFilter('');
+    setRecordFilter('all');
   };
 
   // Two lenses on the same filtered data, chosen by the groupBy toggle:
   //  - 'section': a guideline appears under its primary section AND every
   //    cross-listed section — one canonical record, shown wherever it's
-  //    clinically relevant. Sidebar filtering is unaffected either way.
+  //    clinically relevant. With a specialty selected, show that group only.
   //  - 'provider': grouped by the CANONICAL issuing body, one bucket per
   //    provider, no cross-listing (a guideline has exactly one source). The raw
   //    `source` string is still shown on the card — only the grouping key is
@@ -428,7 +439,9 @@ export default function App() {
   const grouped: Record<string, Guideline[]> = {};
   if (groupBy === 'section') {
     filteredData.forEach(g => {
-      const memberSections = [g.section, ...(g.crossListedIn ?? [])];
+      const memberSections = specialtyFilter
+        ? [specialtyFilter]
+        : [g.section, ...(g.crossListedIn ?? [])];
       for (const sec of memberSections) {
         if (!grouped[sec]) grouped[sec] = [];
         grouped[sec].push(g);
@@ -1147,36 +1160,66 @@ Add a note from the entry to restore the audit trail.`
         {/* Main */}
         <main className="relative flex min-w-0 flex-1 flex-col overflow-y-auto bg-[#F8FAFC] [overflow-wrap:anywhere]">
 
-          {/* Search hero. Sticky within `main`'s own scroll area (main is the
-              nearest scrolling ancestor, so top-0 here means "top of the
-              scrollable content", not the viewport) — stays visible while
-              cards scroll beneath it. Only shown for the default browse
-              view; the special views below have their own toolbar content
-              and no searchQuery/section concept applies.
-
-              The quick-access chip row (Emergency/Trauma/Spine/Foot &
-              Ankle/Paediatrics) that used to sit here was removed at the
-              user's request. */}
+          {/* Search and filters are shared by the guideline browsing view. */}
           {currentSection !== DUPLICATES_VIEW && currentSection !== CHANGELOG_VIEW && currentSection !== REVIEW_QUEUE_VIEW && currentSection !== CATALOGUE_VIEW && currentSection !== ABOUT_VIEW && (
-            <div className="sticky top-0 z-10 bg-[#F8FAFC] px-5 pt-3 pb-2 border-b border-slate-100 shrink-0">
+            <div className="bg-[#F8FAFC] px-4 pt-3 pb-2 border-b border-slate-100 shrink-0 sm:px-5 [@media(min-width:1024px)_and_(min-height:600px)]:sticky [@media(min-width:1024px)_and_(min-height:600px)]:top-0 [@media(min-width:1024px)_and_(min-height:600px)]:z-10">
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
                 <input
-                  type="text"
-                  placeholder="Search condition, injury, procedure or guidance body…"
+                  type="search"
+                  aria-label="Search guidelines"
+                  placeholder="Search by topic, guideline reference or publisher…"
                   className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-lg text-[14px] focus:outline-none focus:ring-2 focus:ring-slate-300 transition-shadow shadow-sm"
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
                 />
               </div>
-              {hasActiveFilters && (
+              <div className="mt-3 grid grid-cols-2 items-end gap-2 lg:grid-cols-[1fr_1fr_1fr_auto]">
+                <label className="min-w-0 text-xs font-semibold text-slate-700">
+                  Specialty
+                  <select
+                    value={specialtyFilter}
+                    onChange={e => setSpecialtyFilter(e.target.value)}
+                    className={GUIDELINE_FILTER_SELECT_CLASS}
+                  >
+                    <option value="">All specialties</option>
+                    {specialties.map(specialty => <option key={specialty}>{specialty}</option>)}
+                  </select>
+                </label>
+                <label className="min-w-0 text-xs font-semibold text-slate-700">
+                  Lead publisher
+                  <select
+                    value={publisherFilter}
+                    onChange={e => setPublisherFilter(e.target.value)}
+                    className={GUIDELINE_FILTER_SELECT_CLASS}
+                  >
+                    <option value="">All publishers</option>
+                    {publishers.map(publisher => <option key={publisher}>{publisher}</option>)}
+                  </select>
+                </label>
+                <label className="min-w-0 text-xs font-semibold text-slate-700">
+                  Show
+                  <select
+                    value={recordFilter}
+                    onChange={e => setRecordFilter(e.target.value)}
+                    className={GUIDELINE_FILTER_SELECT_CLASS}
+                  >
+                    <option value="all">All records</option>
+                    <option value="links">Links only</option>
+                    <option value="held">On hold only</option>
+                    <optgroup label="Link-check status">
+                      {LINK_STATUS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                    </optgroup>
+                  </select>
+                </label>
                 <button
+                  type="button"
                   onClick={clearFilters}
-                  className="mt-1.5 px-1 py-1 text-[11px] font-medium text-slate-500 hover:text-slate-700 transition-colors"
+                  className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-700"
                 >
-                  Clear filters ×
+                  Clear filters
                 </button>
-              )}
+              </div>
             </div>
           )}
 
@@ -1204,24 +1247,11 @@ Add a note from the entry to restore the audit trail.`
               </span>
             ) : (
               <>
-                <span className="hidden text-[11px] text-slate-500 lg:block">
-                  Tap a card to expand sources and versions.
+                <span role="status" className="text-sm font-semibold text-slate-700">
+                  {dataState === 'loading' ? 'Loading guidelines…' : `${filteredData.length} of ${guidelines.length} records`}
                 </span>
                 <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                  {/* Search input lives in the sticky hero above (see "Search
-                      hero + quick-access chips") — one searchQuery input, not
-                      two. */}
-                  <select
-                    value={linkStatusFilter}
-                    onChange={e => setLinkStatusFilter(e.target.value)}
-                    className="min-w-0 max-w-full rounded border border-slate-200 bg-white px-2.5 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-slate-300"
-                  >
-                    <option value="All">All link-check statuses</option>
-                    {LINK_STATUS_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
-                  {/* Group-by toggle: same filtered data, different lens on the main panel.
-                      Sidebar section filtering is untouched — this only changes how the
-                      resulting cards are bucketed and labelled below. */}
+                  {/* Grouping only changes how the filtered cards are displayed. */}
                   <div className="flex max-w-full items-center overflow-hidden rounded border border-slate-200">
                     <button
                       onClick={() => setGroupBy('section')}
