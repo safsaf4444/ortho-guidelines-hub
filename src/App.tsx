@@ -880,17 +880,15 @@ Add a note from the entry to restore the audit trail.`
     <div className="flex h-dvh flex-col overflow-hidden bg-white font-sans text-slate-800">
 
       {/* Header */}
-      <header className="h-[56px] bg-white border-b border-slate-200 flex items-center justify-between px-5 shrink-0 z-50">
+      <header className="h-[56px] bg-[#102B3F] border-b border-[#24465B] flex items-center justify-between gap-2 px-3 sm:px-5 shrink-0 z-50">
         {/* Let the brand wrap within the space left by the header actions. */}
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           {/* Icon-only, so it needs a name. The name says what a tap will do
               and aria-expanded reports the drawer's state. w-11/h-11 is a 44px
-              tap target; -mx-3 cancels the extra 24px so the header lays out
-              exactly as it did with the bare 20px icon (it has no spare width
-              at 375px). */}
+              tap target; the negative margins keep the title close on phones. */}
           <button
             type="button"
-            className="md:hidden -mx-3 w-11 h-11 shrink-0 flex items-center justify-center rounded text-slate-600"
+            className="md:hidden -mx-2 w-11 h-11 shrink-0 flex items-center justify-center rounded text-white hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
             onClick={() => setIsSidebarOpen(!isSidebarOpen)}
             aria-label={isSidebarOpen ? 'Close sections menu' : 'Open sections menu'}
             aria-expanded={isSidebarOpen}
@@ -898,11 +896,11 @@ Add a note from the entry to restore the audit trail.`
           >
             <Menu className="w-5 h-5" aria-hidden="true" />
           </button>
-          <div className="hidden size-7 shrink-0 items-center justify-center rounded bg-[#0F172A] text-sm font-semibold text-white sm:flex">
+          <div className="hidden size-8 shrink-0 items-center justify-center rounded-md bg-white/10 ring-1 ring-inset ring-white/20 text-sm font-semibold text-white sm:flex">
             O
           </div>
           <div className="flex flex-col leading-none min-w-0">
-            <span className="break-words font-serif text-base leading-tight text-slate-900">Orthopaedic Guidelines Hub</span>
+            <span className="break-words text-[15px] font-bold leading-tight tracking-tight text-white sm:text-lg lg:text-[21px]">Orthopaedic Guidelines Hub</span>
             {/* md: not sm: — deliberately matches the hamburger's own
                 `md:hidden` breakpoint below. Between 640-767px, sm: would
                 show this alongside the still-visible mobile hamburger and
@@ -911,7 +909,7 @@ Add a note from the entry to restore the audit trail.`
                 sits UNDER the title in a flex-col, so it adds height, not row
                 width — it isn't part of the 798px overflow reported next and
                 doesn't need the same lg: treatment. */}
-            <span className="text-[11px] text-slate-500 hidden md:block mt-0.5 truncate">
+            <span className="text-[11px] text-sky-100 hidden md:block mt-0.5 truncate">
               National guidance, grouped by topic — ward, on call, and clinic
             </span>
           </div>
@@ -978,7 +976,7 @@ Add a note from the entry to restore the audit trail.`
             className={cn(
               "flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors",
               currentSection === REVIEW_QUEUE_VIEW
-                ? "bg-[#0F172A] text-white"
+                ? "bg-sky-100 text-sky-950"
                 : "text-slate-700 bg-slate-100 hover:bg-slate-200"
             )}
           >
@@ -1131,12 +1129,12 @@ Add a note from the entry to restore the audit trail.`
           {currentSection !== DUPLICATES_VIEW && currentSection !== CHANGELOG_VIEW && currentSection !== REVIEW_QUEUE_VIEW && currentSection !== CATALOGUE_VIEW && currentSection !== ABOUT_VIEW && (
             <div className="bg-[#F8FAFC] px-4 pt-3 pb-2 border-b border-slate-100 shrink-0 sm:px-5 [@media(min-width:1024px)_and_(min-height:600px)]:sticky [@media(min-width:1024px)_and_(min-height:600px)]:top-0 [@media(min-width:1024px)_and_(min-height:600px)]:z-10">
               <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
+                <Search aria-hidden="true" className="absolute left-3.5 top-1/2 -translate-y-1/2 size-[18px] text-[#234B63]" />
                 <input
                   type="search"
                   aria-label="Search guidelines"
-                  placeholder="Search by topic, guideline reference or publisher…"
-                  className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-lg text-[14px] focus:outline-none focus:ring-2 focus:ring-slate-300 transition-shadow shadow-sm"
+                  placeholder="Search by topic or reference, e.g. CG124"
+                  className="w-full min-h-[46px] rounded-lg border border-slate-300 bg-white py-2.5 pl-11 pr-4 text-base text-slate-900 placeholder:text-slate-500 shadow-sm transition-shadow focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#234B63]"
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
                 />
