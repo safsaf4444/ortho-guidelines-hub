@@ -1,0 +1,59 @@
+name: Catalogue metadata and reader checks
+on:
+  pull_request:
+    paths:
+      - 'src/data/guidelines-data.ts'
+      - 'src/lib/reader-entry.ts'
+      - 'src/lib/providers.ts'
+      - 'src/App.tsx'
+      - 'scripts/provider-report.mjs'
+      - 'scripts/test-reader-entry.mts'
+      - '.github/workflows/provider-report.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * *'
+permissions:
+  contents: read
+  issues: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node scripts/test-reader-entry.mts
+      - name: Group yesterday's guideline alerts by record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          day=$(date -u -d yesterday +%F)
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues?state=all&since=${day}T00:00:00Z&per_page=100" |
+            jq --arg day "$day" '[.[][] | select(.pull_request == null and (.created_at|startswith($day)) and (.title|startswith("[Guideline update]"))) | [(.body | split("`")[1]), .number]]' > alerts.json
+          node scripts/provider-report.mjs alerts.json "$day"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalogue-metadata
+          path: Hub-Automation.html
+          if-no-files-found: error
+          retention-days: 14
+  reader-build:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - run: npm run build

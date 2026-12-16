@@ -1,3 +1,4 @@
+import { readerEntry, isReplacementNotice, matchesReaderSearch } from './lib/reader-entry'
 import { useState, useEffect, useMemo, useContext } from 'react'
 import { Search, ChevronDown, ExternalLink, Menu, X, TriangleAlert, Plus, WifiOff, Download, Database, History, ClipboardList, Table2, Pencil, Info } from 'lucide-react'
 import { Guideline, GuidelineVersion, GuidanceStatus } from './data/guidelines-data'
@@ -391,18 +392,11 @@ export default function App() {
     [guidelines, dismissedPairs]
   );
 
-  const filteredData = guidelines.filter(g => {
+  const readerRows = useMemo(() => guidelines.map(readerEntry), [guidelines]);
+  const filteredData = readerRows.filter(g => {
     if (currentSection !== 'All' && g.section !== currentSection) return false;
     if (linkStatusFilter !== 'All' && (g.linkVerificationStatus ?? 'unchecked') !== linkStatusFilter) return false;
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      if (
-        !g.topic.toLowerCase().includes(q) &&
-        !g.summary.toLowerCase().includes(q) &&
-        !g.source.toLowerCase().includes(q)
-      ) return false;
-    }
-    return true;
+    return matchesReaderSearch(g, searchQuery);
   });
 
   // Phase 4 item E — "Clear filters" is shown only when something is actually
@@ -1289,7 +1283,7 @@ Add a note from the entry to restore the audit trail.`
                 }}
               />
             ) : currentSection === CATALOGUE_VIEW ? (
-              <CatalogueView guidelines={guidelines} />
+              <CatalogueView guidelines={readerRows} />
             ) : currentSection === ABOUT_VIEW ? (
               <AboutHub />
             ) : dataState === 'loading' ? (
@@ -1334,12 +1328,15 @@ Add a note from the entry to restore the audit trail.`
                   key={section}
                   section={section}
                   items={grouped[section]}
-                  allGuidelines={guidelines}
+                  allGuidelines={readerRows}
                   groupBy={groupBy}
                   canEdit={canEdit}
                   isCollapsed={collapsedSections.has(section)}
                   onToggleCollapse={() => toggleSection(section)}
-                  onEdit={handleEdit}
+                  onEdit={row => {
+                    const original = guidelines.find(g => g.id === row.id);
+                    if (original) handleEdit(original);
+                  }}
                   onQuickUpdate={handleQuickUpdate}
                 />
               ))
@@ -1976,7 +1973,7 @@ function GuidelineCard({
                   >
                     automated check
                   </a>
-                  {WRITES_ENABLED && canEdit && (
+                  {WRITES_ENABLED && canEdit && !isReplacementNotice(item) && (
                     <>
                       <select
                         value={linkStatus}
