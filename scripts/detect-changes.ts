@@ -25,6 +25,7 @@ import { createClient } from '@supabase/supabase-js';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
+import { canonicalProvider } from '../src/lib/providers';
 
 // ---- config -----------------------------------------------------------
 
@@ -243,7 +244,8 @@ async function main() {
     added?: string;
     source?: 'manual' | 'auto';
   };
-  const blocked = loadJson<{ domains: BlockedDomain[] }>(BLOCKED_SOURCES_PATH, { domains: [] });
+  const blocked = JSON.parse(readFileSync(BLOCKED_SOURCES_PATH, 'utf8')) as {domains: BlockedDomain[]};
+  if (!Array.isArray(blocked.domains) || !blocked.domains.length || blocked.domains.some(d=>!d.domain?.trim())) throw new Error('Invalid blocked source list. Stopping before any requests.');
   const blockedDomains = new Set(
     blocked.domains.map((d) => d.domain).filter((d) => !d.startsWith('PLACEHOLDER'))
   );
@@ -251,6 +253,11 @@ async function main() {
   const failStreaks = loadJson<Record<string, number>>(FAIL_STREAK_PATH, {});
 
   const rows = await loadGuidelines();
+  if(!rows.length) throw new Error('No catalogue records returned. Cannot establish coverage.');
+  const counters = () => ({rows:0, planned:0, fetched:0, skipped:0, fetchErrors:0, missing:0, changes:0, issues:0, issueErrors:0, saved:0, saveErrors:0});
+  const report = new Map<string, ReturnType<typeof counters>>();
+  const attempted = new Set<string>();
+
 
   // Creates the "pending-guideline-update" label via POST /labels when absent,
   // so it is a GitHub write and is skipped in dry-run.
@@ -269,6 +276,10 @@ async function main() {
   let newlyBlocked = 0;
 
   for (const row of orderedRows) {
+    const provider = canonicalProvider(row.source);
+    const stats = report.get(provider) ?? counters();
+    report.set(provider,stats);
+    stats.rows++;
     // ADJUST THIS if your `versions` JSONB shape uses different key names --
     // this assumes an array of { label, url, date } as written by upsert-verified.ts.
     const urls = (row.versions ?? [])
@@ -276,15 +287,20 @@ async function main() {
       .filter((u): u is string => Boolean(u))
       .sort((a, b) => Number(isNiceUrl(b)) - Number(isNiceUrl(a)));
 
-    if (urls.length === 0) continue;
+    const unique = [...new Set(urls)];
+    stats.planned += unique.length;
+    if (!unique.length) { stats.missing++; continue; }
+    let complete = true;
 
     const existingHashes = row.content_hashes ?? {};
     const newHashes: Record<string, string> = { ...existingHashes };
     let rowTouched = false;
 
-    for (const url of urls) {
+    for (const url of unique) {
       const domain = hostnameOf(url);
-      if (domain && blockedDomains.has(domain)) {
+      if (!domain || !url.toLowerCase().startsWith('https://') || [...blockedDomains].some(host => domain === host || domain.endsWith('.'+host))) {
+        complete = false;
+        stats.skipped++;
         skippedBlocked++;
         continue;
       }
@@ -295,6 +311,8 @@ async function main() {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const html = await res.text();
         const text = stripHtmlToText(html);
+        if (!text) throw new Error('Empty document');
+        stats.fetched++;
         const newHash = hashText(text);
         const oldHash = existingHashes[url] ?? null;
 
@@ -302,19 +320,33 @@ async function main() {
 
         if (oldHash && oldHash !== newHash) {
           changed++;
+          stats.changes++;
           if (DRY_RUN) {
             console.log(
               `  [dry-run] change detected, issue NOT created: [${row.id}] ${url}\n` +
                 `            ${oldHash.slice(0, 12)} -> ${newHash.slice(0, 12)}`
             );
           } else {
-            await openIssue(row, url, oldHash, newHash);
+            try {
+              await openIssue(row, url, oldHash, newHash);
+              stats.issues++;
+            } catch {
+              // An alert failure must not penalise a publisher or advance this URL's baseline.
+              stats.issueErrors++;
+              complete = false;
+              console.error('GitHub alert failed for row',row.id);
+              continue;
+            }
           }
         }
 
         newHashes[url] = newHash;
         rowTouched = true;
       } catch (err) {
+        stats.fetchErrors++;
+        complete = false;
+        if (attempted.has(url)) continue;
+        attempted.add(url);
         failStreaks[url] = (failStreaks[url] ?? 0) + 1;
         console.warn(`  fetch failed (${failStreaks[url]}/${FAILS_BEFORE_BLOCKING}): ${url} -- ${err}`);
 
@@ -335,10 +367,17 @@ async function main() {
       if (DRY_RUN) {
         console.log(`  [dry-run] Supabase update SKIPPED for row ${row.id} (content_hashes, last_change_check)`);
       } else {
-        await supabase
-          .from('guidelines')
-          .update({ content_hashes: newHashes, last_change_check: new Date().toISOString().slice(0, 10) })
-          .eq('id', row.id);
+        try {
+          const patch = complete
+            ? {content_hashes:newHashes,last_change_check:new Date().toISOString().slice(0,10)}
+            : {content_hashes:newHashes};
+          const result = await supabase.from('guidelines').update(patch).eq('id',row.id).select('id').single();
+          if(result.error || result.data?.id !== row.id) throw new Error('Missing update confirmation');
+          stats.saved++;
+        } catch {
+          stats.saveErrors++;
+          console.error('Catalogue update unconfirmed for row',row.id);
+        }
       }
     }
   }
@@ -353,8 +392,21 @@ async function main() {
     saveJson(FAIL_STREAK_PATH, failStreaks);
   }
 
+  const health = Array.from(report, ([provider, counts])=>({provider,...counts}));
+  console.log('PROVIDER_HEALTH '+JSON.stringify({dryRun:DRY_RUN,providers:health}));
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    const lines = health.map(h=>[h.provider.replace(/[^a-z0-9 .-]/gi,''),h.rows,h.planned,h.fetched,h.skipped,h.missing,h.fetchErrors,h.changes,h.issues,h.issueErrors,h.saved,h.saveErrors].join(' | '));
+    writeFileSync(process.env.GITHUB_STEP_SUMMARY, [
+      '### Existing link checks'+(DRY_RUN?' (dry run)':''),
+      'Counts show execution only. Skipped links require manual review. No clinical currency or discovery claim.',
+      'Provider | Rows | Links | Fetched | Skipped | No URL | Fetch errors | Changes | Alerts | Alert errors | Saves | Save errors',
+      '---|---|---|---|---|---|---|---|---|---|---|---',...lines,''
+    ].join('\n'),{flag:'a'});
+  }
+  if (health.some(h=>h.skipped)) console.warn('::warning::Partial coverage. Review skipped targets in the provider summary.');
+  if (health.some(h=>h.fetchErrors+h.issueErrors+h.saveErrors+h.missing>0)||!health.some(h=>h.fetched)) { console.error('Incomplete monitoring run. Review provider counters.'); process.exitCode=1; }
   console.log(
-    `Done. Checked ${checked} URLs. ${changed} change(s) flagged for approval. ` +
+    `Done. Checked ${checked} URLs. ${changed} change(s) detected. ` +
       `${skippedBlocked} skip(s) for known-blocked domains. ${newlyBlocked} domain(s) newly blocked this run.`
   );
 }
