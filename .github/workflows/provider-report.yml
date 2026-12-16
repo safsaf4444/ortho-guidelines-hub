@@ -11,7 +11,7 @@ on:
       - '.github/workflows/provider-report.yml'
   workflow_dispatch:
   schedule:
-    - cron: '17 6 * * 1'
+    - cron: '17 6 * * *'
 permissions:
   contents: read
   issues: read
@@ -42,3 +42,18 @@ jobs:
           path: Hub-Automation.html
           if-no-files-found: error
           retention-days: 14
+  reader-build:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - run: npm run build
