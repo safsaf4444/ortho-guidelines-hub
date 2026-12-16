@@ -336,10 +336,6 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [specialtyFilter, setSpecialtyFilter] = useState('');
   const [publisherFilter, setPublisherFilter] = useState('');
-  const [recordFilter, setRecordFilter] = useState('all');
-  // This toggle only changes how cards are grouped/labelled in the main panel —
-  // same underlying data, no schema change, just a different lens on it.
-  const [groupBy, setGroupBy] = useState<'section' | 'provider'>('section');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
   const [editingGuideline, setEditingGuideline] = useState<Guideline | null>(null);
@@ -409,14 +405,6 @@ export default function App() {
   const filteredData = guidelines.filter(g => {
     if (specialtyFilter && g.section !== specialtyFilter && !g.crossListedIn?.includes(specialtyFilter)) return false;
     if (publisherFilter && canonicalProvider(g.source) !== publisherFilter) return false;
-    if (recordFilter === 'links' || recordFilter === 'held') {
-      const hasSource = g.versions.some(v => /^https?:\/\//i.test(v.url.trim()));
-      const held = !hasSource || g.guidanceStatus === 'needs-review' ||
-        g.guidanceStatus === 'link-unavailable' || g.guidanceStatus === 'no-source-identified';
-      if (recordFilter === 'held' ? !held : held) return false;
-    } else if (recordFilter !== 'all' && (g.linkVerificationStatus ?? 'unchecked') !== recordFilter) {
-      return false;
-    }
     return !query || [g.topic, g.summary, g.source, g.id, ...g.versions.flatMap(v => [v.label, v.url])]
       .some(value => value.toLowerCase().includes(query));
   });
@@ -425,39 +413,18 @@ export default function App() {
     setSearchQuery('');
     setSpecialtyFilter('');
     setPublisherFilter('');
-    setRecordFilter('all');
   };
 
-  // Two lenses on the same filtered data, chosen by the groupBy toggle:
-  //  - 'section': a guideline appears under its primary section AND every
-  //    cross-listed section — one canonical record, shown wherever it's
-  //    clinically relevant. With a specialty selected, show that group only.
-  //  - 'provider': grouped by the CANONICAL issuing body, one bucket per
-  //    provider, no cross-listing (a guideline has exactly one source). The raw
-  //    `source` string is still shown on the card — only the grouping key is
-  //    normalised (see canonicalProvider).
-  const grouped: Record<string, Guideline[]> = {};
-  if (groupBy === 'section') {
-    filteredData.forEach(g => {
-      const memberSections = specialtyFilter
-        ? [specialtyFilter]
-        : [g.section, ...(g.crossListedIn ?? [])];
-      for (const sec of memberSections) {
-        if (!grouped[sec]) grouped[sec] = [];
-        grouped[sec].push(g);
-      }
-    });
-  } else {
-    filteredData.forEach(g => {
-      const key = canonicalProvider(g.source);
-      if (!grouped[key]) grouped[key] = [];
-      grouped[key].push(g);
-    });
+  // Each record appears once. Cross-listed records still match the specialty
+  // filter and are shown under the selected specialty when it is active.
+  const grouped = new Map<string, Guideline[]>();
+  for (const guideline of filteredData) {
+    const section = specialtyFilter || guideline.section;
+    const items = grouped.get(section);
+    if (items) items.push(guideline);
+    else grouped.set(section, [guideline]);
   }
-
-  const sortedSections = groupBy === 'section'
-    ? sortSections(Object.keys(grouped))
-    : Object.keys(grouped).sort((a, b) => a.localeCompare(b));
+  const sortedSections = sortSections([...grouped.keys()]);
 
   const toggleSection = (section: string) => {
     setCollapsedSections(prev => {
@@ -1174,7 +1141,7 @@ Add a note from the entry to restore the audit trail.`
                   onChange={e => setSearchQuery(e.target.value)}
                 />
               </div>
-              <div className="mt-3 grid grid-cols-2 items-end gap-2 lg:grid-cols-[1fr_1fr_1fr_auto]">
+              <div className="mt-3 grid grid-cols-2 items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
                 <label className="min-w-0 text-xs font-semibold text-slate-700">
                   Specialty
                   <select
@@ -1197,25 +1164,10 @@ Add a note from the entry to restore the audit trail.`
                     {publishers.map(publisher => <option key={publisher}>{publisher}</option>)}
                   </select>
                 </label>
-                <label className="min-w-0 text-xs font-semibold text-slate-700">
-                  Show
-                  <select
-                    value={recordFilter}
-                    onChange={e => setRecordFilter(e.target.value)}
-                    className={GUIDELINE_FILTER_SELECT_CLASS}
-                  >
-                    <option value="all">All records</option>
-                    <option value="links">Links only</option>
-                    <option value="held">On hold only</option>
-                    <optgroup label="Link-check status">
-                      {LINK_STATUS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                    </optgroup>
-                  </select>
-                </label>
                 <button
                   type="button"
                   onClick={clearFilters}
-                  className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-700"
+                  className="col-span-2 min-h-[44px] justify-self-end rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700 sm:col-span-1 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-700"
                 >
                   Clear filters
                 </button>
@@ -1250,41 +1202,16 @@ Add a note from the entry to restore the audit trail.`
                 <span role="status" className="text-sm font-semibold text-slate-700">
                   {dataState === 'loading' ? 'Loading guidelines…' : `${filteredData.length} of ${guidelines.length} records`}
                 </span>
-                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                  {/* Grouping only changes how the filtered cards are displayed. */}
-                  <div className="flex max-w-full items-center overflow-hidden rounded border border-slate-200">
-                    <button
-                      onClick={() => setGroupBy('section')}
-                      title="Group cards by clinical section"
-                      className={cn(
-                        "px-2.5 py-1.5 text-[12px] font-medium transition-colors",
-                        groupBy === 'section' ? "bg-[#0F172A] text-white" : "bg-white text-slate-600 hover:bg-slate-50"
-                      )}
-                    >
-                      By section
-                    </button>
-                    <button
-                      onClick={() => setGroupBy('provider')}
-                      title="Group cards by issuing provider/organisation"
-                      className={cn(
-                        "px-2.5 py-1.5 text-[12px] font-medium transition-colors border-l border-slate-200",
-                        groupBy === 'provider' ? "bg-[#0F172A] text-white" : "bg-white text-slate-600 hover:bg-slate-50"
-                      )}
-                    >
-                      By provider
-                    </button>
-                  </div>
-                  {WRITES_ENABLED && canEdit && (
-                    <button
-                      onClick={handleAddNew}
-                      className="flex items-center gap-1 px-2.5 py-1.5 bg-[#0F172A] text-white rounded text-[12px] font-medium hover:bg-slate-800 transition-colors shrink-0"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span className="hidden sm:inline">Add guideline</span>
-                      <span className="sm:hidden">Add</span>
-                    </button>
-                  )}
-                </div>
+                {WRITES_ENABLED && canEdit && (
+                  <button
+                    onClick={handleAddNew}
+                    className="flex items-center gap-1 px-2.5 py-1.5 bg-[#0F172A] text-white rounded text-[12px] font-medium hover:bg-slate-800 transition-colors shrink-0"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span className="hidden sm:inline">Add guideline</span>
+                    <span className="sm:hidden">Add</span>
+                  </button>
+                )}
               </>
             )}
           </div>}
@@ -1363,9 +1290,8 @@ Add a note from the entry to restore the audit trail.`
                 <SectionContainer
                   key={section}
                   section={section}
-                  items={grouped[section]}
+                  items={grouped.get(section) ?? []}
                   allGuidelines={guidelines}
-                  groupBy={groupBy}
                   canEdit={canEdit}
                   isCollapsed={collapsedSections.has(section)}
                   onToggleCollapse={() => toggleSection(section)}
@@ -1711,25 +1637,18 @@ function CatalogueView({ guidelines }: { guidelines: Guideline[] }) {
 // ─── Section Container ────────────────────────────────────────────────────────
 
 function SectionContainer({
-  section, items, allGuidelines, groupBy, canEdit, isCollapsed, onToggleCollapse, onEdit, onQuickUpdate,
+  section, items, allGuidelines, canEdit, isCollapsed, onToggleCollapse, onEdit, onQuickUpdate,
 }: {
   section: string;
   items: Guideline[];
   allGuidelines: Guideline[];
-  groupBy: 'section' | 'provider';
   canEdit: boolean;
   isCollapsed: boolean;
   onToggleCollapse: () => void;
   onEdit: (g: Guideline) => void;
   onQuickUpdate: (g: Guideline) => void;
 }) {
-  // When grouped by section, `section` is a real clinical section with a
-  // known subtitle. When grouped by provider, `section` is actually a
-  // provider/source name — show a count instead of a clinical subtitle,
-  // since SECTION_SUBTITLES has no entry (and wouldn't be meaningful) for it.
-  const subtitle = groupBy === 'section'
-    ? (SECTION_SUBTITLES[section] || 'Clinical guidance')
-    : `${items.length} guideline${items.length === 1 ? '' : 's'}`;
+  const subtitle = SECTION_SUBTITLES[section] || 'Clinical guidance';
 
   return (
     <div className="border border-slate-200 rounded-md mb-2.5 overflow-hidden bg-white">
@@ -1751,7 +1670,7 @@ function SectionContainer({
         <div className="px-3.5 pb-3.5 flex flex-col gap-2.5 border-t border-slate-100">
           <div className="h-1.5" />
           {items.map(g => (
-            <GuidelineCard key={g.id} item={g} sectionContext={section} groupBy={groupBy} allGuidelines={allGuidelines} canEdit={canEdit} onEdit={onEdit} onQuickUpdate={onQuickUpdate} />
+            <GuidelineCard key={g.id} item={g} sectionContext={section} allGuidelines={allGuidelines} canEdit={canEdit} onEdit={onEdit} onQuickUpdate={onQuickUpdate} />
           ))}
         </div>
       )}
@@ -1762,11 +1681,10 @@ function SectionContainer({
 // ─── Guideline Card ───────────────────────────────────────────────────────────
 
 function GuidelineCard({
-  item, sectionContext, groupBy, allGuidelines, canEdit, onEdit, onQuickUpdate,
+  item, sectionContext, allGuidelines, canEdit, onEdit, onQuickUpdate,
 }: {
   item: Guideline;
   sectionContext: string;
-  groupBy: 'section' | 'provider';
   allGuidelines: Guideline[];
   canEdit: boolean;
   onEdit: (g: Guideline) => void;
@@ -1854,15 +1772,6 @@ function GuidelineCard({
             )}
             <span aria-hidden="true" className="text-slate-300">·</span>
             <span>{item.type}</span>
-            {/* Section cue only when grouped by provider — grouped by section,
-                the section is already the group heading right above, so
-                repeating it on every card would be redundant. */}
-            {groupBy === 'provider' && (
-              <>
-                <span aria-hidden="true" className="text-slate-300">·</span>
-                <span>{item.section}</span>
-              </>
-            )}
             {/* Kept collapsed (not moved to expanded) — this is a safety-
                 relevant fact ("don't assume this applies uniformly") that's
                 genuinely useful to see before expanding, not just admin
