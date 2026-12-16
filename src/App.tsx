@@ -417,7 +417,7 @@ export default function App() {
     } else if (recordFilter !== 'all' && (g.linkVerificationStatus ?? 'unchecked') !== recordFilter) {
       return false;
     }
-    return !query || [g.topic, g.summary, g.source, ...g.versions.map(v => v.label)]
+    return !query || [g.topic, g.summary, g.source, g.id, ...g.versions.flatMap(v => [v.label, v.url])]
       .some(value => value.toLowerCase().includes(query));
   });
 
