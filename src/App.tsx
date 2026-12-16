@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useContext } from 'react'
-import { Search, ChevronDown, ExternalLink, Menu, X, TriangleAlert, Plus, WifiOff, Download, Database, History, ClipboardList, Table2, Pencil, Info } from 'lucide-react'
+import { Search, ChevronDown, ExternalLink, Menu, X, TriangleAlert, Plus, WifiOff, Download, History, ClipboardList, Table2, Pencil, Info } from 'lucide-react'
 import { Guideline, GuidelineVersion, GuidanceStatus } from './data/guidelines-data'
 import { guidelinesService, type GuidelinesSource } from './lib/guidelines-service'
 import { changelogService, type ChangelogLoad } from './lib/changelog-service'
@@ -285,7 +285,6 @@ export default function App() {
   // same, and a clinician could read a month-old snapshot believing it live.
   const [guidelines, setGuidelines] = useState<Guideline[]>([]);
   const [dataState, setDataState] = useState<'loading' | GuidelinesSource>('loading');
-  const [fallbackReason, setFallbackReason] = useState<string | undefined>(undefined);
   const pwa = usePwaUpdate();
   const isOnline = useOnlineStatus();
   const session = useEditorSession();
@@ -315,7 +314,6 @@ export default function App() {
       if (cancelled) return;
       setGuidelines(load.rows);
       setDataState(load.source);
-      setFallbackReason(load.reason);
     });
     return () => { cancelled = true; };
   }, []);
@@ -916,48 +914,6 @@ Add a note from the entry to restore the audit trail.`
         </div>
 
         <div className="flex shrink-0 items-center gap-1 sm:gap-3">
-          {/* Supabase connection badge.
-              lg: not md: — at md (768px) this badge, the since-removed
-              "Editor sign in" control, and both button text labels together
-              measured ~560px+, which does NOT fit a viewport just over 768px
-              (confirmed: overflow at 798px, via scrollWidth > clientWidth).
-              Removing sign-in bought back ~110px, and the "Local editing"
-              badge that briefly replaced it has since gone too, so the header
-              is now the leanest it has been. The breakpoint stays at lg
-              deliberately rather than being relaxed back to md — the measured
-              798px overflow was never re-tested at md and there is nothing to
-              gain from loosening it. Pushed to lg (1024px),
-              where the arithmetic clears with real margin. 768-1023px shows
-              a leaner header (icon-only buttons, no badge) instead — the
-              "hide progressively" option, not a wrap/overflow-menu, since
-              wrapping would need the header's height to grow, and multiple
-              other elements (the sidebar, the mobile backdrop) hardcode
-              `top-[56px]` against this header's current fixed height. */}
-          {/* Three states, never two. This badge previously read isSupabaseEnabled,
-              which only says a client was constructed — not that the fetch
-              succeeded, and not that it has finished. "Loading" and "the database
-              is unreachable, you are reading a snapshot" both showed as
-              "Supabase Live". */}
-          <div
-            title={
-              dataState === 'loading' ? 'Loading guidelines from the database…'
-                : dataState === 'live' ? 'Showing live data from the database.'
-                : `Showing the built-in snapshot. ${fallbackReason ?? ''}`.trim()
-            }
-            className={cn(
-              "hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border",
-              dataState === 'loading' ? "bg-slate-50 text-slate-500 border-slate-200"
-                : dataState === 'live' ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                : "bg-amber-50 text-amber-700 border-amber-200"
-            )}
-          >
-            <Database className={cn("w-3.5 h-3.5", dataState === 'loading' && "animate-pulse")} />
-            <span>
-              {dataState === 'loading' ? 'Loading…' : dataState === 'live' ? 'Supabase Live' : 'Offline snapshot'}
-            </span>
-          </div>
-
-
           {/* Editor sign-in. Required for any write now that RLS gates them on
               public.is_editor() — without a session every write control would
               be offered and then refused. Icon-only below xl on purpose; see
@@ -1000,7 +956,7 @@ Add a note from the entry to restore the audit trail.`
       {!isOnline && (
         <div className="bg-amber-50 border-b border-amber-200 px-5 py-1.5 flex items-center gap-2 text-[11px] text-amber-800 shrink-0">
           <WifiOff className="w-3 h-3 shrink-0" />
-          <span>Offline — showing a cached copy. Always confirm against the live source guidance.</span>
+          <span>You’re offline. The Hub may show a saved copy. Check the original publisher when you’re back online.</span>
         </div>
       )}
 
@@ -1322,11 +1278,7 @@ Add a note from the entry to restore the audit trail.`
         />
       )}
 
-      {/* Offline-snapshot notice. Persistent, not a toast: the reader is looking
-          at data of unknown age and that stays true until the database comes
-          back. It says WHY, because "Static Mode" alone never told anyone
-          whether that was a build setting or an outage. */}
-      {dataState === 'fallback' && (
+      {dataState === 'fallback' && isOnline && (
         <div
           role="status"
           className="fixed bottom-0 inset-x-0 z-40 bg-amber-50 border-t border-amber-200 px-4 py-2"
@@ -1334,9 +1286,8 @@ Add a note from the entry to restore the audit trail.`
           <div className="max-w-4xl mx-auto flex items-start gap-2">
             <WifiOff className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
             <p className="text-[11px] text-amber-900 leading-relaxed m-0">
-              <strong>Showing the built-in snapshot, not live data.</strong>{' '}
-              {fallbackReason} Entries are the ones compiled into this build, so recent
-              edits may be missing. Everything still works; only freshness is affected.
+              <strong>Showing a saved copy of the guidelines.</strong>{' '}
+              The latest list is temporarily unavailable. Check the original publisher for current guidance.
             </p>
           </div>
         </div>

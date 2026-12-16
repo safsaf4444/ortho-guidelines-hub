@@ -337,11 +337,15 @@ function HeaderControl({
 
   if (session.signedIn) {
     return (
-      <div className="flex items-center gap-1.5">
+      <div
+        role="group"
+        aria-label="Editor account"
+        className="inline-flex shrink-0 items-stretch overflow-hidden rounded-full border border-slate-300
+                   bg-slate-100 text-xs font-medium text-slate-700"
+      >
         <span
-          title={`Signed in as ${session.email ?? 'an editor account'}. Write permission is decided by the database, not by this badge.`}
-          className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium
-                     border bg-sky-50 text-sky-800 border-sky-200 max-w-[180px]"
+          title={`Signed in as ${session.email ?? 'an editor account'}`}
+          className="hidden max-w-[180px] items-center gap-1.5 bg-sky-50 px-2.5 text-sky-800 lg:flex"
         >
           <User className="w-3.5 h-3.5 shrink-0" />
           <span className="truncate">{session.email ?? 'Editor'}</span>
@@ -350,19 +354,24 @@ function HeaderControl({
             is tight (see the width note at the top of this file) and this is a
             rare errand, not a primary action. */}
         <button
+          type="button"
           onClick={onChangePassword}
           title="Change your password — requires your current one"
           aria-label="Change your password"
-          className="flex items-center px-2 py-1.5 text-xs font-medium rounded-md
-                     text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors"
+          className="flex min-h-8 min-w-8 items-center justify-center px-2 transition-colors
+                     hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset
+                     focus-visible:ring-sky-600 lg:border-l lg:border-slate-300"
         >
           <KeyRound className="w-3.5 h-3.5 shrink-0" />
         </button>
         <button
+          type="button"
           onClick={() => void editorAuth.signOut()}
           title="Sign out — the site stays fully readable, but editing controls go away"
-          className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md
-                     text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors"
+          aria-label="Sign out"
+          className="flex min-h-8 items-center gap-1.5 border-l border-slate-300 px-2.5 transition-colors
+                     hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset
+                     focus-visible:ring-sky-600"
         >
           <LogOut className="w-3.5 h-3.5 shrink-0" />
           <span className="hidden xl:inline">Sign out</span>
@@ -499,9 +508,7 @@ function HeaderControl({
             </button>
 
             <p className="text-[10px] text-slate-500 leading-relaxed mt-0.5">
-              Editor accounts are created by hand in Supabase and must be listed in
-              <code className="mx-0.5">public.is_editor()</code>. There is no sign-up:
-              an account alone grants nothing.
+              You only need an account to edit the Hub. Contact the Hub maintainer if you need editor access.
             </p>
           </form>
         </div>
