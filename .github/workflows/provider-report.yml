@@ -14,6 +14,7 @@ on:
     - cron: '17 6 * * 1'
 permissions:
   contents: read
+  issues: read
 jobs:
   report:
     runs-on: ubuntu-latest
@@ -26,7 +27,15 @@ jobs:
         with:
           node-version: '24'
       - run: node scripts/test-reader-entry.mts
-      - run: node scripts/provider-report.mjs
+      - name: Group yesterday's guideline alerts by record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          day=$(date -u -d yesterday +%F)
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues?state=all&since=${day}T00:00:00Z&per_page=100" |
+            jq --arg day "$day" '[.[][] | select(.pull_request == null and (.created_at|startswith($day)) and (.title|startswith("[Guideline update]"))) | [(.body | split("`")[1]), .number]]' > alerts.json
+          node scripts/provider-report.mjs alerts.json "$day"
       - uses: actions/upload-artifact@v4
         with:
           name: catalogue-metadata
