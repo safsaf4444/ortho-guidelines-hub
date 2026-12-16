@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   demo:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -19,9 +19,8 @@ jobs:
         with:
           node-version: 24
       - run: node demo/build.mjs && node demo/test.mjs && node demo/package.mjs && node demo/verify.mjs
-      - run: npm ci --ignore-scripts
-      - run: npm install --prefix ./demo --no-save --ignore-scripts axe-core@4.10.3
-      - run: ./node_modules/.bin/playwright install chromium
+      - run: npm install --prefix ./demo --no-save --ignore-scripts axe-core@4.10.3 playwright@1.58.2
+      - run: ./demo/node_modules/.bin/playwright install chromium
       - run: node demo/browser.mjs
       - uses: actions/upload-artifact@v4
         with:
